@@ -7,6 +7,7 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY tsconfig.json vite.config.ts vitest.config.ts index.html ./
+COPY public ./public
 COPY src ./src
 COPY tests ./tests
 COPY docs ./docs

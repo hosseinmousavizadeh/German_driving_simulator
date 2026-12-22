@@ -7,6 +7,7 @@ import { signTexture } from '../src/render/sign-textures';
 import { asphaltTexture, facadeTexture, grassTexture, pavementTexture, cobbleTexture } from '../src/render/textures';
 import { WorldProps } from '../src/render/props';
 import { buildWorldMeshes, buildingPlots } from '../src/render/world-mesh';
+import { MeshBuilder } from '../src/render/mesh-builder';
 import { createVehicle, updateVehicleLights } from '../src/render/vehicles';
 import type { RoadUserKind } from '../src/rules/types';
 import type { SignKind } from '../src/world/types';
@@ -96,5 +97,32 @@ describe('vehicles and cockpit', () => {
     expect(cockpit.group.children.length).toBeGreaterThan(5);
     cockpit.wheel.rotation.x = -0.4;
     expect(cockpit.wheel.rotation.x).toBeCloseTo(-0.4);
+  });
+});
+
+describe('flat polygons', () => {
+  it('face up whichever way the points are ordered (roofs, arrow heads)', () => {
+    const square = [
+      { x: 0, z: 0 },
+      { x: 1, z: 0 },
+      { x: 1, z: 1 },
+      { x: 0, z: 1 },
+    ];
+    for (const points of [square, [...square].reverse()]) {
+      const builder = new MeshBuilder();
+      builder.polygonFlat(points, 0);
+      const geometry = builder.geometry();
+      const p = geometry.getAttribute('position');
+      const index = geometry.getIndex();
+      expect(index).not.toBeNull();
+      for (let t = 0; t < (index?.count ?? 0); t += 3) {
+        const [a, b, c] = [index!.getX(t), index!.getX(t + 1), index!.getX(t + 2)];
+        const ux = p.getX(b) - p.getX(a);
+        const uz = p.getZ(b) - p.getZ(a);
+        const vx = p.getX(c) - p.getX(a);
+        const vz = p.getZ(c) - p.getZ(a);
+        expect(uz * vx - ux * vz).toBeGreaterThan(0);
+      }
+    }
   });
 });

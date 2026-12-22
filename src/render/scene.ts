@@ -16,10 +16,15 @@ import {
   WebGLRenderer,
   WebGLRenderTarget,
 } from 'three';
+import { AGENT_SIZES } from '../agents/agent';
 import { dirOf } from '../core/math';
+import { engineRpm } from '../vehicle/engine-rpm';
 import type { Settings } from '../core/settings';
 import type { Simulation } from '../sim/simulation';
 import { createCockpit } from './cockpit';
+import { NO_ASSETS, type RenderAssets } from './assets';
+import { worldTextures } from './asset-textures';
+import { type ModelLibrary, animatePerson, buildModelLibrary, idHash } from './models';
 import { type VehicleVisual, createVehicle, updateVehicleLights } from './vehicles';
 import { WorldProps } from './props';
 import { buildWorldMeshes } from './world-mesh';
@@ -57,8 +62,15 @@ export class SceneRenderer {
   private headlights: SpotLight;
   private frameCount = 0;
   private chaseDistance = 7.5;
+  private models: ModelLibrary;
+  private lastAnimationTime = 0;
 
-  constructor(private canvas: HTMLCanvasElement, private sim: Simulation, private settings: Settings) {
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private sim: Simulation,
+    private settings: Settings,
+    assets: RenderAssets = NO_ASSETS,
+  ) {
     this.renderer = new WebGLRenderer({ canvas, antialias: settings.quality !== 'LOW', powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, settings.quality === 'HIGH' ? 2 : 1.25));
     this.renderer.shadowMap.enabled = settings.quality === 'HIGH';
@@ -66,12 +78,13 @@ export class SceneRenderer {
     this.renderer.autoClear = false;
 
     this.camera = new PerspectiveCamera(72, 1, 0.1, 1400);
-    this.world = buildWorldMeshes(sim.world.graph);
+    this.models = buildModelLibrary(assets.cars, assets.people, AGENT_SIZES.CAR);
+    this.world = buildWorldMeshes(sim.world.graph, worldTextures(assets));
     this.scene.add(this.world.group);
-    this.props = new WorldProps(sim.world.graph, sim.world.parkedCars, settings.seed, settings.quality);
+    this.props = new WorldProps(sim.world.graph, sim.world.parkedCars, settings.seed, settings.quality, assets, this.models);
     this.scene.add(this.props.group);
 
-    this.egoVisual = createVehicle('CAR', 0xdfe3e8);
+    this.egoVisual = createVehicle('CAR', 0xdfe3e8, this.models);
     this.scene.add(this.egoVisual.group);
     this.scene.add(this.cockpit.group);
 
@@ -178,8 +191,8 @@ export class SceneRenderer {
     return this.cameraMode;
   }
 
-  /** Syncs all dynamic objects and renders the frame. */
-  render(): void {
+  /** Syncs all dynamic objects and renders the frame. `throttle` drives the rev counter. */
+  render(throttle = 0): void {
     const sim = this.sim;
     const state = sim.car.state;
     const time = sim.time;
@@ -198,7 +211,7 @@ export class SceneRenderer {
     this.sun.position.set(state.pos.x + 90, 140, state.pos.z + 70);
     this.sun.target.position.set(state.pos.x, 0, state.pos.z);
 
-    this.placeCamera();
+    this.placeCamera(throttle);
 
     const night = this.settings.weather === 'NIGHT';
     if (night) {
@@ -222,7 +235,7 @@ export class SceneRenderer {
       seen.add(agent.id);
       let visual = this.pool.get(agent.id);
       if (!visual) {
-        visual = createVehicle(agent.kind, agent.colour);
+        visual = createVehicle(agent.kind, agent.colour, this.models);
         this.pool.set(agent.id, visual);
         this.scene.add(visual.group);
       }
@@ -239,18 +252,23 @@ export class SceneRenderer {
 
   private syncPedestrians(): void {
     const seen = new Set<string>();
+    // Animation follows simulation time, so it freezes while the game is paused.
+    const dt = Math.min(0.1, Math.max(0, this.sim.time - this.lastAnimationTime));
+    this.lastAnimationTime = this.sim.time;
     for (const pedestrian of this.sim.pedestrians.pedestrians) {
       if (pedestrian.state === 'DONE') continue;
       seen.add(pedestrian.id);
       let visual = this.pedestrianPool.get(pedestrian.id);
       if (!visual) {
-        visual = createVehicle('PEDESTRIAN', pedestrian.child ? 0xe0603a : 0x3f5d8a);
+        const colour = pedestrian.child ? 0xe0603a : 0x3f5d8a;
+        visual = createVehicle('PEDESTRIAN', colour, this.models, idHash(pedestrian.id));
         if (pedestrian.child) visual.group.scale.setScalar(0.62);
         this.pedestrianPool.set(pedestrian.id, visual);
         this.scene.add(visual.group);
       }
       visual.group.position.set(pedestrian.pos.x, 0, pedestrian.pos.z);
       visual.group.rotation.y = -pedestrian.heading;
+      if (visual.person) animatePerson(visual.person, pedestrian.state === 'CROSSING' ? pedestrian.speed : 0, dt);
     }
     for (const [id, visual] of this.pedestrianPool) {
       if (seen.has(id)) continue;
@@ -259,7 +277,7 @@ export class SceneRenderer {
     }
   }
 
-  private placeCamera(): void {
+  private placeCamera(throttle: number): void {
     const state = this.sim.car.state;
     const heading = state.heading;
     const dir = dirOf(heading);
@@ -277,7 +295,7 @@ export class SceneRenderer {
       this.cockpit.group.position.set(state.pos.x, 1.2, state.pos.z);
       this.cockpit.group.rotation.y = -heading;
       this.cockpit.wheel.rotation.x = -state.steerAngle * 4.4;
-      this.cockpit.group.position.y = 1.2;
+      this.updateCluster(throttle);
       return;
     }
     this.cockpit.group.visible = false;
@@ -294,6 +312,21 @@ export class SceneRenderer {
     this.camera.position.set(state.pos.x, 48, state.pos.z + 0.01);
     this.camera.lookAt(state.pos.x, 0, state.pos.z);
     this.camera.rotation.z = -heading - Math.PI / 2;
+  }
+
+  private updateCluster(throttle: number): void {
+    const state = this.sim.car.state;
+    const blink = Math.floor(this.sim.time * 1.6) % 2 === 0;
+    const left = state.indicator === 'LEFT' || state.indicator === 'HAZARD';
+    const right = state.indicator === 'RIGHT' || state.indicator === 'HAZARD';
+    this.cockpit.cluster.update({
+      speedKmh: Math.abs(state.speed) * 3.6,
+      rpm: engineRpm(state.speed, throttle, state.gear),
+      gear: state.gear,
+      leftLamp: left && blink,
+      rightLamp: right && blink,
+      handbrake: state.handbrake,
+    });
   }
 
   private renderMirrors(): void {

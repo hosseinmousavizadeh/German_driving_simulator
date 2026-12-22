@@ -18,6 +18,7 @@ export type ControlAction =
   | 'PAUSE'
   | 'RESET'
   | 'HORN'
+  | 'SOUND'
   | 'DEBUG'
   | 'MENU'
   | 'REPLAY'
@@ -40,12 +41,33 @@ const KEY_ACTIONS: Record<string, ControlAction> = {
   keyn: 'GEAR_N',
   keyx: 'GEAR_P',
   keyb: 'HORN',
+  keyk: 'SOUND',
   f3: 'DEBUG',
   escape: 'MENU',
   keyt: 'REPLAY',
   enter: 'CONTINUE',
   backspace: 'RESET',
 };
+
+/** Keyboard gas starts gently and builds up while the key is held. */
+export const KEY_THROTTLE_START = 0.25;
+/** Throttle gained per second of holding W (full throttle after about 2 s). */
+export const KEY_THROTTLE_RATE = 0.4;
+/** How fast keyboard steering moves towards its target (fraction of full lock per second). */
+export const KEY_STEER_RATE = 1.8;
+
+export function keyboardThrottle(current: number, dt: number): number {
+  return Math.min(1, Math.max(KEY_THROTTLE_START, current) + KEY_THROTTLE_RATE * dt);
+}
+
+/**
+ * Share of full steering lock the keyboard may use at `speed` m/s: almost all of
+ * it when turning at a junction, about 40 % at 50 km/h, about 12 % at 110 km/h.
+ */
+export function keyboardSteerLimit(speed: number): number {
+  const v = Math.abs(speed) / 10;
+  return 1 / (1 + 0.8 * v * v);
+}
 
 export interface AxisState {
   throttle: number;
@@ -62,6 +84,7 @@ export class Controls {
   private held = new Set<string>();
   private listeners = new Set<(action: ControlAction) => void>();
   private steerSmooth = 0;
+  private throttleRamp = 0;
   private detach: (() => void)[] = [];
   gamepadIndex: number | null = null;
   sensitivity = 1;
@@ -109,14 +132,19 @@ export class Controls {
     return this.held.has(code);
   }
 
-  /** Reads keyboard and gamepad into smooth axes. */
-  sample(dt: number): AxisState {
-    const keyThrottle = this.isHeld('keyw') || this.isHeld('arrowup') ? 1 : 0;
+  /**
+   * Reads keyboard and gamepad into smooth axes. `speed` (m/s) limits keyboard
+   * steering at speed, like a driver who turns the wheel less on a fast road.
+   */
+  sample(dt: number, speed = 0): AxisState {
+    const keyThrottleHeld = this.isHeld('keyw') || this.isHeld('arrowup');
     const keyBrake = this.isHeld('keys') || this.isHeld('arrowdown') ? 1 : 0;
+    this.throttleRamp = keyThrottleHeld ? keyboardThrottle(this.throttleRamp, dt) : 0;
     let steerTarget = 0;
     if (this.isHeld('keya') || this.isHeld('arrowleft')) steerTarget -= 1;
     if (this.isHeld('keyd') || this.isHeld('arrowright')) steerTarget += 1;
-    let throttle = keyThrottle;
+    steerTarget *= keyboardSteerLimit(speed);
+    let throttle = this.throttleRamp;
     let brake = keyBrake;
     let handbrake = this.isHeld('space');
 
@@ -128,10 +156,10 @@ export class Controls {
       handbrake = handbrake || pad.handbrake;
     }
 
-    const rate = 4.5 * this.sensitivity;
+    const rate = KEY_STEER_RATE * this.sensitivity;
     this.steerSmooth += clamp(steerTarget - this.steerSmooth, -rate * dt, rate * dt);
     if (Math.abs(steerTarget) < 0.01) {
-      this.steerSmooth *= Math.max(0, 1 - 7 * dt);
+      this.steerSmooth *= Math.max(0, 1 - 5 * dt);
     }
     return { throttle, brake, steer: clamp(this.steerSmooth, -1, 1), handbrake };
   }

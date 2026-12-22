@@ -95,13 +95,23 @@ export function grassTexture(): Texture {
   return finish(c, 60);
 }
 
-/** Berlin Altbau style facade: stucco with window rows and a shop front. */
-export function facadeTexture(base: string, floors: number, shopFront = true): Texture {
+/**
+ * Berlin Altbau style facade: stucco with window rows and a shop front.
+ * `plaster` is an optional photo (Poly Haven) blended over the base colour.
+ */
+export function facadeTexture(base: string, floors: number, shopFront = true, plaster?: CanvasImageSource): Texture {
   const size = 512;
   const { c, ctx } = canvas(size);
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, size, size);
-  noise(ctx, size, 1200, 0.05);
+  if (plaster) {
+    // 'overlay' keeps the base hue and adds the plaster's light and dark detail.
+    ctx.globalCompositeOperation = 'overlay';
+    ctx.drawImage(plaster, 0, 0, size, size);
+    ctx.globalCompositeOperation = 'source-over';
+  } else {
+    noise(ctx, size, 1200, 0.05);
+  }
   const rows = floors;
   const cols = 4;
   const marginX = 26;

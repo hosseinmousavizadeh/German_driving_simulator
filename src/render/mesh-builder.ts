@@ -159,7 +159,15 @@ export class MeshBuilder {
   /** Flat convex polygon, used for road markings such as turn arrows. */
   polygonFlat(points: readonly Vec2[], y: number): void {
     if (points.length < 3) return;
-    const base: number[] = points.map((p) => this.vertex(p.x, y, p.z, 0, 1, 0, 0, 0));
+    // Wind the fan so it faces up (+y) whatever order the points come in, else it is culled from above.
+    let twiceArea = 0;
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i];
+      const b = points[(i + 1) % points.length];
+      twiceArea += a.z * b.x - a.x * b.z;
+    }
+    const ordered = twiceArea < 0 ? [...points].reverse() : points;
+    const base: number[] = ordered.map((p) => this.vertex(p.x, y, p.z, 0, 1, 0, 0, 0));
     for (let i = 2; i < base.length; i++) this.indices.push(base[0], base[i - 1], base[i]);
   }
 

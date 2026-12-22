@@ -15,6 +15,8 @@ export interface Settings {
   /** Show the driving-line / right-of-way debug helpers. */
   showHints: boolean;
   mirrors: boolean;
+  /** Synthesised engine sound of the ego car (toggle with K). */
+  engineSound: boolean;
   steeringSensitivity: number;
   imperfectDrivers: number;
   errorsToFail: number;
@@ -29,6 +31,7 @@ export const DEFAULT_SETTINGS: Settings = {
   voice: true,
   showHints: true,
   mirrors: true,
+  engineSound: true,
   steeringSensitivity: 1,
   imperfectDrivers: 0.12,
   errorsToFail: 3,

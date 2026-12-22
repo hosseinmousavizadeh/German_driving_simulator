@@ -10,8 +10,6 @@ import {
   MeshStandardMaterial,
   PlaneGeometry,
   SphereGeometry,
-  Color,
-  Euler,
   Quaternion,
   Vector3,
 } from 'three';
@@ -20,7 +18,10 @@ import type { SignalController } from '../world/signals';
 import { totalWidth } from '../world/cross-section';
 import type { Junction, WorldGraph } from '../world/types';
 import type { ParkedCar } from '../world/berlin';
+import { NO_ASSETS, type RenderAssets } from './assets';
 import { MeshBuilder } from './mesh-builder';
+import { type ModelLibrary, NO_MODELS } from './models';
+import { buildParkedCars } from './parked-cars';
 import { facadeTexture, roofTexture } from './textures';
 import { buildingPlots } from './world-mesh';
 import { signLook, signTexture } from './sign-textures';
@@ -42,12 +43,19 @@ export class WorldProps {
   private barriers: Mesh[] = [];
   private barrierLights: Mesh[] = [];
 
-  constructor(private graph: WorldGraph, parkedCars: ParkedCar[], seed: number, quality: 'LOW' | 'MEDIUM' | 'HIGH') {
+  constructor(
+    private graph: WorldGraph,
+    parkedCars: ParkedCar[],
+    seed: number,
+    quality: 'LOW' | 'MEDIUM' | 'HIGH',
+    private assets: RenderAssets = NO_ASSETS,
+    models: ModelLibrary = NO_MODELS,
+  ) {
     this.buildSigns();
     this.buildTrafficLights();
     this.buildBuildings(seed);
     if (quality !== 'LOW') this.buildTrees(seed);
-    this.buildParkedCars(parkedCars);
+    for (const part of buildParkedCars(parkedCars, models.cars)) this.group.add(part);
     this.buildStops();
     this.buildLevelCrossing();
   }
@@ -61,7 +69,7 @@ export class WorldProps {
       const plate = new Mesh(
         new PlaneGeometry(look.width, look.height),
         new MeshStandardMaterial({
-          map: signTexture(sign.kind, sign.value, sign.text),
+          map: signTexture(sign.kind, sign.value, sign.text, this.assets.signs[sign.kind]),
           transparent: true,
           alphaTest: 0.35,
           side: DoubleSide,
@@ -139,7 +147,7 @@ export class WorldProps {
     }
     for (const [key, entry] of byColour) {
       const colour = key.split('|')[0];
-      const texture = facadeTexture(colour, entry.floors);
+      const texture = facadeTexture(colour, entry.floors, true, this.assets.images.plaster);
       texture.repeat.set(1, 1);
       const material = new MeshStandardMaterial({ map: texture, roughness: 0.85 });
       const mesh = new Mesh(entry.builder.geometry(), material);
@@ -202,34 +210,6 @@ export class WorldProps {
   }
 
   // --- parked cars -----------------------------------------------------------
-  private buildParkedCars(parked: ParkedCar[]): void {
-    if (parked.length === 0) return;
-    const body = new InstancedMesh(
-      new BoxGeometry(4.3, 1.1, 1.78),
-      new MeshStandardMaterial({ roughness: 0.45, metalness: 0.25 }),
-      parked.length,
-    );
-    const cabin = new InstancedMesh(
-      new BoxGeometry(2.3, 0.72, 1.68),
-      new MeshStandardMaterial({ color: 0x1c2026, roughness: 0.3, metalness: 0.1 }),
-      parked.length,
-    );
-    const matrix = new Matrix4();
-    const colour = new Color();
-    parked.forEach((car, i) => {
-      const quaternion = new Quaternion().setFromEuler(new Euler(0, -car.heading, 0));
-      matrix.compose(new Vector3(car.x, 0.62, car.z), quaternion, new Vector3(1, 1, 1));
-      body.setMatrixAt(i, matrix);
-      body.setColorAt(i, colour.setHex(car.colour));
-      matrix.compose(new Vector3(car.x, 1.42, car.z), quaternion, new Vector3(1, 1, 1));
-      cabin.setMatrixAt(i, matrix);
-    });
-    body.instanceMatrix.needsUpdate = true;
-    if (body.instanceColor) body.instanceColor.needsUpdate = true;
-    cabin.instanceMatrix.needsUpdate = true;
-    this.group.add(body, cabin);
-  }
-
   // --- bus and tram stops ----------------------------------------------------
   private buildStops(): void {
     const glass = new MeshStandardMaterial({ color: 0x9fb6c4, transparent: true, opacity: 0.45, roughness: 0.2 });

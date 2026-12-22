@@ -16,6 +16,7 @@ export const KEY_HELP: { keys: string; action: string }[] = [
   { keys: '1 / 2 / 3', action: 'Spiegel links / innen / rechts' },
   { keys: 'C', action: 'Kamera wechseln (Cockpit / Verfolger / Vogelperspektive)' },
   { keys: 'M', action: 'Karte' },
+  { keys: 'K', action: 'Motorgeräusch an / aus' },
   { keys: 'T', action: 'Wiederholung der letzten Situation' },
   { keys: 'P', action: 'Pause' },
   { keys: 'F1', action: 'Hilfe' },

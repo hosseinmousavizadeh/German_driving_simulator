@@ -8,6 +8,7 @@ import {
   SphereGeometry,
 } from 'three';
 import type { RoadUserKind } from '../rules/types';
+import { type ModelLibrary, NO_MODELS, type PersonInstance, carInstance, personInstance, pickModel } from './models';
 
 export interface VehicleVisual {
   group: Group;
@@ -15,6 +16,8 @@ export interface VehicleVisual {
   indicatorRight: Mesh[];
   brakeLights: Mesh[];
   beacon?: Mesh;
+  /** Animated model for pedestrians, when the Quaternius people loaded. */
+  person?: PersonInstance;
 }
 
 const LIGHT_OFF = 0x2a2a2a;
@@ -51,10 +54,33 @@ function wheels(group: Group, length: number, width: number, radius = 0.33): voi
   }
 }
 
-/** Builds a simple but recognisable vehicle: body, cabin, lights, wheels. */
-export function createVehicle(kind: RoadUserKind, colour: number): VehicleVisual {
+/**
+ * Builds a recognisable vehicle: body, lights, wheels. Cars and pedestrians use the
+ * Quaternius models from `models` when available, everything else is procedural.
+ * Indicator and brake lamps are always our own meshes so they stay clearly visible.
+ */
+export function createVehicle(
+  kind: RoadUserKind,
+  colour: number,
+  models: ModelLibrary = NO_MODELS,
+  /** Picks the model; defaults to the colour so equal colours look alike. */
+  variant = colour,
+): VehicleVisual {
   const group = new Group();
   const visual: VehicleVisual = { group, indicatorLeft: [], indicatorRight: [], brakeLights: [] };
+
+  const personTemplate = kind === 'PEDESTRIAN' ? pickModel(models.people, variant) : undefined;
+  if (personTemplate) {
+    visual.person = personInstance(personTemplate);
+    group.add(visual.person.group);
+    return visual;
+  }
+  const carTemplate = kind === 'CAR' ? pickModel(models.cars, variant) : undefined;
+  if (carTemplate) {
+    group.add(carInstance(carTemplate, colour));
+    addLamps(visual, carTemplate.length / 2 + 0.02, carTemplate.width / 2 - 0.2, false);
+    return visual;
+  }
 
   if (kind === 'PEDESTRIAN') {
     const body = new Mesh(new CylinderGeometry(0.21, 0.24, 1.1, 8), bodyMaterial(colour));
@@ -116,29 +142,7 @@ export function createVehicle(kind: RoadUserKind, colour: number): VehicleVisual
 
   wheels(group, size.length, size.width, kind === 'CAR' ? 0.33 : 0.46);
 
-  const front = size.length / 2 - 0.08;
-  const rear = -size.length / 2 + 0.08;
-  const side = size.width / 2 - 0.16;
-  for (const dz of [side, -side]) {
-    const headlight = new Mesh(new SphereGeometry(0.1, 6, 5), new MeshBasicMaterial({ color: 0xfff3d0 }));
-    headlight.position.set(front, 0.72, dz);
-    group.add(headlight);
-    const tail = lamp(0xff2d2d, 0.09);
-    tail.position.set(rear, 0.75, dz);
-    group.add(tail);
-    visual.brakeLights.push(tail);
-  }
-  for (const [dz, list] of [
-    [side, visual.indicatorRight],
-    [-side, visual.indicatorLeft],
-  ] as const) {
-    for (const dx of [front - 0.02, rear + 0.02]) {
-      const indicator = lamp(0xffa000, 0.08);
-      indicator.position.set(dx, 0.78, dz);
-      group.add(indicator);
-      list.push(indicator);
-    }
-  }
+  addLamps(visual, size.length / 2 - 0.08, size.width / 2 - 0.16, true);
 
   if (kind === 'EMERGENCY') {
     const beacon = new Mesh(new BoxGeometry(1.1, 0.16, 0.3), new MeshBasicMaterial({ color: 0x2f6fff }));
@@ -155,6 +159,34 @@ export function createVehicle(kind: RoadUserKind, colour: number): VehicleVisual
     group.add(stripe);
   }
   return visual;
+}
+
+/** Head, brake and indicator lamps at +/-halfLength, +/-side (front = +x, left = -z). */
+function addLamps(visual: VehicleVisual, halfLength: number, side: number, headlights: boolean): void {
+  const front = halfLength;
+  const rear = -halfLength;
+  for (const dz of [side, -side]) {
+    if (headlights) {
+      const headlight = new Mesh(new SphereGeometry(0.1, 6, 5), new MeshBasicMaterial({ color: 0xfff3d0 }));
+      headlight.position.set(front, 0.72, dz);
+      visual.group.add(headlight);
+    }
+    const tail = lamp(0xff2d2d, 0.09);
+    tail.position.set(rear, 0.75, dz);
+    visual.group.add(tail);
+    visual.brakeLights.push(tail);
+  }
+  for (const [dz, list] of [
+    [side, visual.indicatorRight],
+    [-side, visual.indicatorLeft],
+  ] as const) {
+    for (const dx of [front - 0.02, rear + 0.02]) {
+      const indicator = lamp(0xffa000, 0.08);
+      indicator.position.set(dx, 0.78, dz);
+      visual.group.add(indicator);
+      list.push(indicator);
+    }
+  }
 }
 
 export function setLamp(mesh: Mesh, on: boolean): void {

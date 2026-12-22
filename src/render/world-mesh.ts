@@ -4,11 +4,12 @@ import {
   Mesh,
   MeshStandardMaterial,
   PlaneGeometry,
-  type Texture,
+  Vector2,
 } from 'three';
 import { type Vec2, add, dirOf, makeRng, rightNormal, samplePolyline, scale } from '../core/math';
 import { crossSection, totalWidth } from '../world/cross-section';
 import type { Lane, Road, WorldGraph } from '../world/types';
+import type { WorldTextures } from './asset-textures';
 import { MeshBuilder, sampleRange } from './mesh-builder';
 import { asphaltTexture, bikeLaneTexture, grassTexture, pavementTexture } from './textures';
 
@@ -35,16 +36,27 @@ function carriagewayBounds(road: Road): { left: number; right: number } {
   return { left, right };
 }
 
-/** Builds all static road geometry: surfaces, kerbs, markings, rails. */
-export function buildWorldMeshes(graph: WorldGraph, textures?: Partial<Record<string, Texture>>): WorldMeshes {
+/**
+ * Builds all static road geometry: surfaces, kerbs, markings, rails.
+ * `textures` holds optional photo textures (Poly Haven); anything missing is drawn procedurally.
+ */
+export function buildWorldMeshes(graph: WorldGraph, textures: WorldTextures = {}): WorldMeshes {
   const group = new Group();
   const asphalt = new MeshStandardMaterial({
-    map: (textures?.asphalt as Texture) ?? asphaltTexture(),
+    map: textures.asphalt ?? asphaltTexture(),
+    normalMap: textures.asphaltNormal ?? null,
+    normalScale: new Vector2(0.6, 0.6),
+    // The photo is lighter than Berlin asphalt; darken it so markings keep their contrast.
+    color: textures.asphalt ? 0x8c8c8c : 0xffffff,
     roughness: 0.92,
     metalness: 0.02,
   });
   const bikeMat = new MeshStandardMaterial({ map: bikeLaneTexture(), roughness: 0.95 });
-  const pavementMat = new MeshStandardMaterial({ map: pavementTexture(), roughness: 0.9 });
+  const pavementMat = new MeshStandardMaterial({
+    map: textures.pavement ?? pavementTexture(),
+    normalMap: textures.pavementNormal ?? null,
+    roughness: 0.9,
+  });
   const kerbMat = new MeshStandardMaterial({ color: 0xb8b4ab, roughness: 0.8 });
   const whiteMat = new MeshStandardMaterial({
     color: 0xf2f2ef,
@@ -54,7 +66,8 @@ export function buildWorldMeshes(graph: WorldGraph, textures?: Partial<Record<st
     polygonOffsetUnits: -2,
   });
   const railMat = new MeshStandardMaterial({ color: 0x5d6168, roughness: 0.35, metalness: 0.7 });
-  const grassMat = new MeshStandardMaterial({ map: grassTexture(), roughness: 1 });
+  const grassMat = new MeshStandardMaterial({ map: textures.grass ?? grassTexture(), roughness: 1 });
+  const groundMat = textures.ground ? new MeshStandardMaterial({ map: textures.ground, roughness: 1 }) : grassMat;
 
   const road = new MeshBuilder();
   const bike = new MeshBuilder();
@@ -111,7 +124,7 @@ export function buildWorldMeshes(graph: WorldGraph, textures?: Partial<Record<st
   for (const part of parts) if (part) group.add(part);
 
   // Ground far beyond the city.
-  const ground = new Mesh(new PlaneGeometry(9000, 9000), grassMat);
+  const ground = new Mesh(new PlaneGeometry(9000, 9000, 90, 90), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.06;
   ground.receiveShadow = true;

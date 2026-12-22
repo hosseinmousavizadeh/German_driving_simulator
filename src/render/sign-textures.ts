@@ -1,5 +1,6 @@
 import { CanvasTexture, SRGBColorSpace, type Texture } from 'three';
 import type { SignKind } from '../world/types';
+import { type SignImage, rasteriseSign } from './sign-image';
 import {
   COLOURS,
   SIZE,
@@ -332,11 +333,21 @@ function draw(kind: SignKind, value?: number, label?: string): HTMLCanvasElement
   return canvas;
 }
 
-export function signTexture(kind: SignKind, value?: number, label?: string): Texture {
-  const key = `${kind}|${value ?? ''}|${label ?? ''}`;
+/**
+ * Sign plate texture. With `image` (an official StVO drawing) that picture is used;
+ * otherwise the sign is drawn procedurally. Signs carrying a number or a place name
+ * have no entry in SIGN_FILES, so they are always drawn here with `value` and `label`.
+ */
+export function signTexture(
+  kind: SignKind,
+  value?: number,
+  label?: string,
+  image?: SignImage,
+): Texture {
+  const key = `${kind}|${value ?? ''}|${label ?? ''}|${image ? 'svg' : 'canvas'}`;
   const cached = cache.get(key);
   if (cached) return cached;
-  const texture = new CanvasTexture(draw(kind, value, label));
+  const texture = new CanvasTexture(image ? rasteriseSign(image, signLook(kind)) : draw(kind, value, label));
   texture.colorSpace = SRGBColorSpace;
   texture.anisotropy = 4;
   cache.set(key, texture);

@@ -1,13 +1,17 @@
 import './ui/styles.css';
+import { EngineSound } from './audio/engine-sound';
 import { GameLoop } from './core/loop';
 import { SettingsStore, type Settings } from './core/settings';
 import { ExamSession } from './exam/exam';
 import { CATEGORY_LABELS } from './exam/grading';
+import { browserFetcher } from './render/asset-fetcher';
+import { ENGINE_WORKLET_FILE, NO_ASSETS, type RenderAssets, loadRenderAssets } from './render/assets';
 import { SceneRenderer } from './render/scene';
 import type { Violation } from './rules/types';
 import { DrillSession, drillById } from './scenarios/drills';
 import { Simulation } from './sim/simulation';
-import { Controls, type ControlAction } from './vehicle/controls';
+import { Controls, type AxisState, type ControlAction } from './vehicle/controls';
+import { engineRpm } from './vehicle/engine-rpm';
 import { Hud, formatTime } from './ui/hud';
 import { Menu, type StartChoice } from './ui/menu';
 import { HelpOverlay, MapOverlay, Minimap, TrainingDialog } from './ui/overlays';
@@ -16,6 +20,12 @@ import { ReplayViewer } from './ui/replay';
 import { ReportScreen } from './ui/report';
 
 type Mode = 'MENU' | 'FREE' | 'EXAM' | 'DRILL';
+
+/**
+ * Folder of the optional external assets (public/media), relative to the page. Not under
+ * assets/: that folder holds Vite's hashed bundles, which nginx caches as immutable.
+ */
+const ASSET_ROOT = `${import.meta.env.BASE_URL}media/`;
 
 class App {
   private settingsStore = new SettingsStore();
@@ -40,11 +50,22 @@ class App {
   private fps = 60;
   private statusLine = '';
   private statusUntil = 0;
+  private engineSound: EngineSound;
+  private lastInput?: AxisState;
 
-  constructor(private canvas: HTMLCanvasElement, private ui: HTMLElement) {
+  constructor(
+    private canvas: HTMLCanvasElement,
+    private ui: HTMLElement,
+    private assets: RenderAssets = NO_ASSETS,
+  ) {
     const settings = this.settingsStore.value;
     this.sim = new Simulation(settings);
-    this.scene = new SceneRenderer(canvas, this.sim, settings);
+    this.scene = new SceneRenderer(canvas, this.sim, settings, assets);
+    this.engineSound = new EngineSound(ASSET_ROOT + ENGINE_WORKLET_FILE, settings.engineSound !== false);
+    // Browsers only start audio after a user gesture.
+    const unlock = (): void => this.engineSound.unlock();
+    window.addEventListener('keydown', unlock);
+    window.addEventListener('pointerdown', unlock);
     this.hud = new Hud(ui);
     this.minimap = new Minimap(ui, this.sim);
     this.help = new HelpOverlay(ui);
@@ -105,7 +126,7 @@ class App {
     this.map.root.remove();
     this.replay.root.remove();
     this.sim = new Simulation(settings);
-    this.scene = new SceneRenderer(this.canvas, this.sim, settings);
+    this.scene = new SceneRenderer(this.canvas, this.sim, settings, this.assets);
     this.minimap = new Minimap(this.ui, this.sim);
     this.map = new MapOverlay(this.ui, this.sim);
     this.replay = new ReplayViewer(this.ui, this.sim, () => this.loop.setPaused(this.shouldPause()));
@@ -265,6 +286,13 @@ class App {
       case 'HORN':
         this.status('Hupe (§ 16 StVO: nur zur Warnung)', 2);
         break;
+      case 'SOUND': {
+        const on = !this.engineSound.isEnabled;
+        this.settingsStore.patch({ engineSound: on });
+        this.engineSound.setEnabled(on);
+        this.status(on ? 'Motorgeräusch an' : 'Motorgeräusch aus', 2);
+        break;
+      }
       default:
         break;
     }
@@ -291,7 +319,8 @@ class App {
   // --- frame -----------------------------------------------------------------
   private update(dt: number): void {
     if (this.mode === 'MENU') return;
-    const input = this.controls.sample(dt);
+    const input = this.controls.sample(dt, this.sim.car.state.speed);
+    this.lastInput = input;
     this.sim.step(input, dt);
     if (this.exam) {
       this.exam.update(dt);
@@ -324,8 +353,9 @@ class App {
 
   private render(frameDt: number): void {
     this.fps = this.fps * 0.9 + (1 / Math.max(frameDt, 0.0001)) * 0.1;
+    this.updateEngineSound();
     if (this.mode === 'MENU') return;
-    this.scene.render();
+    this.scene.render(this.lastInput?.throttle ?? 0);
     const now = performance.now() / 1000;
     const info = now < this.statusUntil ? this.statusLine : this.debug ? this.debugLine() : '';
     const subtitle = this.exam?.currentInstruction ?? (this.drill ? this.drill.hint : '');
@@ -340,6 +370,13 @@ class App {
     });
     this.minimap.draw(this.routePoints());
     if (this.map.visible) this.map.draw();
+  }
+
+  private updateEngineSound(): void {
+    const state = this.sim.car.state;
+    const throttle = this.lastInput?.throttle ?? 0;
+    const audible = this.mode !== 'MENU' && !this.loop.isPaused;
+    this.engineSound.update(engineRpm(state.speed, throttle, state.gear), throttle, audible);
   }
 
   private routePoints(): { x: number; z: number }[] {
@@ -397,4 +434,8 @@ function phaseLabel(phase?: string): string {
 
 const canvas = document.getElementById('scene') as HTMLCanvasElement;
 const ui = document.getElementById('ui') as HTMLElement;
-new App(canvas, ui);
+// Optional art and sound; anything that fails to load falls back to the procedural look.
+void loadRenderAssets(ASSET_ROOT, browserFetcher()).then(({ assets, report }) => {
+  if (report.failed.length > 0) console.warn('Assets not loaded, using fallbacks:', report.failed);
+  new App(canvas, ui, assets);
+});

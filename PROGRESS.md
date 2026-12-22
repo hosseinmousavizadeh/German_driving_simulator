@@ -58,7 +58,7 @@ into a single delivery because the whole simulator plus Docker packaging was req
   violation toasts, observation lamps, minimap; map overlay coloured by junction control; help
   overlay; German menu with settings and drill list.
 
-**Tests**: 180 passing (`npm test`). `npm run build` clean (tsc strict + vite).
+**Tests**: 195 passing (`npm test`). `npm run build` clean (tsc strict + vite).
 
 **Docker**: multi-stage build (node:22-alpine → nginx:1.27-alpine, both multi-arch, so Linux and
 Apple Silicon work), compose service on :8080, dev profile with hot reload on :5173, optional
@@ -122,6 +122,58 @@ Regression tests for all of these are in `tests/review-fixes.test.ts` (16 of its
     It now waits for 20–50 km/h. Parallel parking waits until the bay is ahead. After 4 min without reaching it, the task is swapped.
     "Rechts ran" no longer ends the exam at a red light: the car has to be at the kerb and away from a junction.
 
+### Free external assets and engine sound (2026-12-22)
+
+All optional: `src/render/assets.ts` loads them in parallel before the app starts, and anything
+that fails falls back to the procedural look. Rules, AI and grading never see them. Files and
+licences are listed in `public/media/CREDITS.md` (about 4 MB in total).
+
+* **Poly Haven (CC0)**: asphalt and pavement photo textures with normal maps, a plaster photo
+  blended under the procedural facade windows, and grass. Asphalt is darkened slightly so road
+  markings keep their contrast.
+* **Quaternius (CC0)**: three car models for AI cars, the ego car (chase view) and parked cars
+  (instanced per part), scaled to the simulation's 4.4 × 1.82 m footprint and repainted in the
+  agent colour. Indicator and brake lamps are still our own meshes so they stay clearly visible.
+  Three animated people for pedestrians (walk while crossing, idle while waiting; children are
+  scaled down as before). Trucks, buses, trams, bikes and the ambulance stay procedural.
+  The quaternius.com Google Drive links were over quota, so the GLBs come from the Quaternius
+  uploads on Poly Pizza.
+* **Wikimedia Commons (public domain)**: official StVO SVG drawings for 27 sign kinds. Signs with a
+  number or place name (Zeichen 274, 278, 310, 311) and Zeichen 1002 / 448 / 1026-36 stay procedural.
+* **engine-sound-generator (MIT)**: the AudioWorklet is vendored unchanged; `src/audio/engine-sound.ts`
+  drives it. RPM comes from `src/vehicle/engine-rpm.ts` (pure, tested), which simulates the
+  shift points of an automatic gearbox, since the car model has none. Audio starts on the first
+  key press (browser autoplay rule). **K** toggles it; the choice is saved in the settings
+  (`engineSound`). `M` was already the map key, so the mute key is K instead of M as planned.
+  Indicator tick sound was not added (not confirmed).
+* Assets live in `public/media/`, not `public/assets/`, because Vite's hashed bundles use
+  `dist/assets/` and nginx caches that folder as immutable for 30 days. The Dockerfile now copies
+  `public/`, and nginx serves `/media/` with `no-cache`.
+* Tests: `tests/assets.test.ts` (14) covers the rpm model, the manifest (every listed file exists),
+  loading with every file failing, loading with only some files, sign rasterising, and the real
+  GLB models (size, orientation, paint, lamps, instanced parked cars, person height and
+  idle/walk switching).
+* Not verified in a browser here: the facing direction of the people models (assumed +Z like the
+  cars, which is tested), engine sound loudness, and how the photo textures look at street level.
+
+### Interior, softer keyboard input, two render bugs (2026-12-22)
+
+* **Cockpit** rebuilt (`render/cockpit.ts`, `render/cockpit-gauges.ts`) at realistic distances from
+  the eye (wheel ~0.45 m, instruments ~0.7 m, dash top ~10° below the horizon): sloped dash,
+  instrument binnacle with a live speedometer, rev counter, gear, blinking indicator arrows and
+  handbrake lamp, centre stack with radio screen and vents, console with gear lever, steering
+  wheel on a tilted column (now turns about its own axis), stalks, door panels with armrests,
+  light headliner, sun visors, mirror housings, bonnet in body colour. Checked with headless
+  Chromium screenshots, day and night.
+* **Keyboard gas** ramps up while W is held (25 % at once, full after about 2 s) instead of
+  jumping to 100 %. **Keyboard steering** turns more slowly (1.8 instead of 4.5 lock per second)
+  and uses less lock at speed (about 40 % at 50 km/h, 12 % at 110 km/h). Brake, handbrake and
+  gamepad are unchanged; the menu's steering sensitivity still scales the steering rate.
+* **Bug: grass drawn over the road** in chase view. The 9 km ground plane was two triangles, and
+  depth interpolation across them lost precision; it is now subdivided 90 × 90.
+* **Bug: roofs (and possibly turn-arrow heads) invisible from above.** `MeshBuilder.polygonFlat`
+  wound faces downwards; it now always faces up. Regression test added.
+
 ### Open questions from the review (need your decision)
 
 * `pathsConflict` (rules/priority.ts) treats a right-turner and a from-right left-turner as conflicting, and a left-turner and a
@@ -134,7 +186,7 @@ Regression tests for all of these are in `tests/review-fixes.test.ts` (16 of its
 
 * No police officer agent (§ 36 precedence exists in the engine, nothing issues hand signals).
 * Rettungsgasse: rule and violation exist, but no jam + ambulance situation is choreographed.
-* No sound (engine, indicator tick).
+* No indicator tick sound. The engine sound exists (see above).
 * No manual gearbox / clutch / stalling, so `ENGINE_STALL` is never emitted.
 * `Z274` posted limits only appear on the ramps; the city relies on zone defaults.
 * Mirrors update at 30 Hz, which is visible when flicking the view quickly.
@@ -162,7 +214,9 @@ Regression tests for all of these are in `tests/review-fixes.test.ts` (16 of its
 
 ### Ideas (not requested, do not build without asking)
 
-* Night/rain particle effects and wipers; engine and indicator sound.
+* Night/rain particle effects and wipers; indicator tick sound.
+* Quaternius models for trucks, buses and bikes (not available as CC0 GLB without the Drive links).
+* Strip the unused animations (death, punch, ...) from the people GLBs to save about 1 MB.
 * Mouse look for free observation instead of fixed look keys.
 * More of Berlin: Fahrradstraße, S-Bahn bridge, tram priority signals, Umweltzone sign.
 * Exam route that deliberately covers every Fahraufgabe instead of a weighted random walk.

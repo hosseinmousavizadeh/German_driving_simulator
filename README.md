@@ -54,7 +54,7 @@ There is no backend — progress is stored in `localStorage`.
 
 | Keys | Action |
 |---|---|
-| `W` / `↑` | Gas |
+| `W` / `↑` | Gas (baut sich beim Halten langsam auf) |
 | `S` / `↓` | Bremse |
 | `A` `D` / `←` `→` | Lenken |
 | `Leertaste` | Handbremse |
@@ -65,6 +65,7 @@ There is no backend — progress is stored in `localStorage`.
 | `1` / `2` / `3` | Blick in den linken / Innen- / rechten Spiegel |
 | `C` | Kamera: Cockpit → Verfolger → Vogelperspektive |
 | `M` | Karte (Kreuzungen nach Vorfahrtart gefärbt) |
+| `K` | Motorgeräusch an / aus (startet nach dem ersten Tastendruck) |
 | `T` | Wiederholung der letzten Situation |
 | `P` | Pause · `F1` Hilfe · `F3` Debug · `Rücktaste` Neustart · `Esc` Menü |
 
@@ -140,7 +141,9 @@ src/
   agents/       AI cars, cyclists, trams, buses, pedestrians (they use rules/ to decide)
   observation/  mirror and shoulder-check tracking with timestamps
   sim/          simulation: ego frame assembly, collisions, instructor intervention
-  render/       three.js scene, cockpit, mirrors, procedural textures and signs
+  render/       three.js scene, cockpit, mirrors, procedural textures and signs, optional
+                external assets (photo textures, models, sign SVGs) with procedural fallback
+  audio/        engine sound (Web Audio worklet), driven by vehicle/engine-rpm.ts
   exam/         route guidance, examiner phrases, Fahraufgaben, grading grid
   scenarios/    the drills
   ui/           HUD, menu, report, replay, map
@@ -175,6 +178,18 @@ npm test
   violation in each drill, and a scripted careful driver (using only what the HUD shows) must
   pass it
 
+## Credits
+
+Optional art and sound in `public/media/`, all free to use. Details and links are in
+[`public/media/CREDITS.md`](public/media/CREDITS.md).
+
+* Textures: [Poly Haven](https://polyhaven.com) (CC0)
+* Car and people models: [Quaternius](https://quaternius.com) (CC0)
+* Traffic sign drawings: [Wikimedia Commons](https://commons.wikimedia.org), official StVO signs (public domain)
+* Engine sound synthesis: [engine-sound-generator](https://github.com/Antonio-R1/engine-sound-generator) by Antonio-R1 (MIT)
+
+If any of these files is missing, the game uses its procedural look instead.
+
 ## Limits (honest list)
 
 * No police officer hand signals (§ 36 sits at the top of the precedence order in the rules
@@ -182,6 +197,6 @@ npm test
 * The Autobahn is a short loop: Auffahrt, lane drop, Abfahrt. The Rettungsgasse rule and its
   violation exist, but no jam-with-ambulance situation is choreographed yet.
 * Manual gearbox, clutch and stalling are not simulated (automatic only), so no `ENGINE_STALL`.
-* No sound.
+* The only sound is the engine (no indicator tick, horn or traffic noise).
 * The 3D view was verified headlessly here (geometry, textures, props, cameras are typed and
   constructed in tests) but not visually in a browser in this environment.
