@@ -1,0 +1,29 @@
+services:
+  # Production build served by nginx: http://localhost:8080
+  fahrsim:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: fahrsim-de:latest
+    container_name: fahrsim-de
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  # Development server with hot reload: docker compose up dev -> http://localhost:5173
+  dev:
+    image: node:22-alpine
+    container_name: fahrsim-de-dev
+    working_dir: /app
+    command: sh -c "npm install && npm run dev"
+    environment:
+      - CHOKIDAR_USEPOLLING=true
+    volumes:
+      - .:/app
+      - node_modules:/app/node_modules
+    ports:
+      - "5173:5173"
+    profiles: ["dev"]
+
+volumes:
+  node_modules:
